@@ -1,22 +1,26 @@
-# openclaw-ops
+# openclaw-ops-plus
 
 OpenClaw gateway operations skill for agent environments. Covers health checks, repair workflows, continuous monitoring, session analysis, update-change detection, and security review for a local or self-hosted OpenClaw install.
+
+`openclaw-ops-plus` extends the original `openclaw-ops` with stronger gateway recovery for the exact failure mode where the macOS LaunchAgent is no longer loaded and a plain `openclaw gateway restart` cannot bring the service back.
 
 Tested against OpenClaw `2026.4.2`.
 
 ## What it does
 
 ### Skill
-- **`/openclaw-ops`** — full triage and configuration: gateway, auth, exec approvals, cron jobs, channels, sessions, and installation
+- **`/openclaw-ops-plus`** — full triage and configuration: gateway, auth, exec approvals, cron jobs, channels, sessions, installation, and hard recovery
 
 ### Scripts
 
 | Script | Purpose |
 |--------|---------|
-| `scripts/heal.sh` | One-shot auto-fix for the most common gateway issues |
-| `scripts/watchdog.sh` | Runs every 5 min, restarts gateway if down, escalates after 3 failures |
+| `scripts/heal.sh` | One-shot auto-fix for common gateway issues plus LaunchAgent reload/install recovery |
+| `scripts/watchdog.sh` | Runs every 5 min, recovers gateway via restart, kickstart, bootstrap, or install+start |
 | `scripts/watchdog-install.sh` | Installs the watchdog as a macOS LaunchAgent |
 | `scripts/watchdog-uninstall.sh` | Removes the LaunchAgent |
+| `scripts/full-restart.sh` | One-shot comprehensive recovery: install, bootstrap, recover, doctor, refresh watchdog |
+| `scripts/full-restart.command` | Double-clickable macOS wrapper for `full-restart.sh` |
 | `scripts/check-update.sh` | Detects version changes, explains broken config, auto-fix with `--fix` |
 | `scripts/health-check.sh` | Declarative URL/process health checks; auto-generates targets file on first run |
 | `scripts/security-scan.sh` | Config hardening and credential exposure scan (0–100 score) |
@@ -60,21 +64,30 @@ openclaw --version
 # 1. One-time heal pass
 bash scripts/heal.sh
 
-# 2. Check if an update broke your config
+# 2. Full recovery for "service not loaded" / LaunchAgent drift
+bash scripts/full-restart.sh
+
+# 3. Check if an update broke your config
 bash scripts/check-update.sh        # report only
 bash scripts/check-update.sh --fix  # report + auto-fix
 
-# 3. Install always-on watchdog (macOS)
+# 4. Install always-on watchdog (macOS)
 bash scripts/watchdog-install.sh
 
-# 4. View watchdog log
+# 5. View watchdog log
 tail -f ~/.openclaw/logs/watchdog.log
 
-# 5. View incident history
+# 6. View incident history
 cat ~/.openclaw/logs/heal-incidents.jsonl
 
-# 6. Run health checks — targets file is auto-generated on first run
+# 7. Run health checks — targets file is auto-generated on first run
 bash scripts/health-check.sh --verbose
+```
+
+On macOS, you can also double-click:
+
+```bash
+scripts/full-restart.command
 ```
 
 ### Gateway port
@@ -97,11 +110,13 @@ bash scripts/session-resume.sh ~/.openclaw/agents/knox/sessions/<session>.jsonl
 bash scripts/daily-digest.sh --hours 24
 ```
 
-## Watchdog escalation model
+## Recovery model
 
 1. **Tier 1** — HTTP ping every 5 min (LaunchAgent or cron)
-2. **Tier 2** — Gateway restart + `heal.sh` if simple restart fails
+2. **Tier 2** — Gateway recovery chain: `restart` -> `kickstart` -> `bootstrap` -> `install + start`
 3. **Tier 3** — macOS notification after 3 failed attempts in 15 min
+
+If recovery still fails, `watchdog.sh` runs `heal.sh`, which now uses the same recovery chain before moving on to config repair.
 
 ## Platform support
 
@@ -126,6 +141,7 @@ journalctl --user -u openclaw-gateway -f
 
 ## Notes
 
+- `full-restart.sh` is the fastest way to recover from `Gateway service not loaded`, `launchctl kickstart failed`, or a missing `ai.openclaw.gateway` LaunchAgent.
 - `health-check.sh` creates `~/.openclaw/health-targets.conf` automatically on first run using the port from `openclaw.json`. Edit the file to add custom targets or adjust thresholds.
 - `health-check.sh` can report a process uptime failure immediately after `openclaw gateway restart` if the target has a minimum uptime threshold (e.g. 300s). That is expected — lower the threshold during smoke tests, then restore it.
 - `security-scan.sh` reports file paths and line numbers for suspected secrets, but redacts the secret values themselves.

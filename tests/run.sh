@@ -458,4 +458,4 @@ run_test test_watchdog_throttles_session_monitor_invocation
 run_test test_session_search_sanitizes_and_handles_corruption
 run_test test_session_resume_uses_compaction_and_detects_failure
 run_test test_daily_digest_summarizes_incidents_activity_and_watchdog
-printf 'All openclaw-ops tests passed\n'
+printf 'All openclaw-ops-plus tests passed\n'

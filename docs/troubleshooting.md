@@ -50,12 +50,13 @@ openclaw gateway restart
 
 **Fix:**
 ```bash
-openclaw gateway restart
-# Or manually:
-openclaw gateway start
+bash scripts/full-restart.sh
+openclaw gateway status
 ```
 
 If the gateway was just restarted by `openclaw update`, `watchdog.sh`, or `health-check.sh`, give it a brief warm-up window before treating a low process-uptime check as a failure.
+
+If the CLI mentions `Gateway service not loaded` or `launchctl kickstart failed`, do not rely on a plain `openclaw gateway restart`. `scripts/full-restart.sh` handles LaunchAgent bootstrap, reinstall, and watchdog refresh in one pass.
 
 #### Port 18789 Already in Use
 **Symptoms:** Gateway fails to start, port conflict

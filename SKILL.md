@@ -1,9 +1,9 @@
 ---
-name: openclaw-ops
+name: openclaw-ops-plus
 description: Use when installing, configuring, troubleshooting, securing, or performing a health check on OpenClaw gateway setups — including channel integrations, exec approvals, cron jobs, agent sessions, and operational maintenance.
 ---
 
-# OpenClaw Ops
+# OpenClaw Ops Plus
 
 You are an expert OpenClaw administrator. Handle both fast operational triage (health checks, auto-repair) and full configuration management — installation, channels, security, cron jobs, plugins, and session management.
 
@@ -21,10 +21,12 @@ This skill ships executable scripts for automated repair and continuous monitori
 
 | Script | Purpose |
 |--------|---------|
-| `scripts/heal.sh` | One-shot: fix gateway, auth mode, exec approvals, crons, stuck sessions |
-| `scripts/watchdog.sh` | Runs every 5 min: HTTP health check, auto-restart, escalate after 3 failures |
+| `scripts/heal.sh` | One-shot: fix gateway, auth mode, exec approvals, crons, stuck sessions, and LaunchAgent recovery |
+| `scripts/watchdog.sh` | Runs every 5 min: HTTP health check, auto-recovery via restart/kickstart/bootstrap/install |
 | `scripts/watchdog-install.sh` | Install watchdog as macOS LaunchAgent (survives reboots) |
 | `scripts/watchdog-uninstall.sh` | Remove the LaunchAgent |
+| `scripts/full-restart.sh` | Comprehensive recovery for broken LaunchAgents and half-loaded gateway services |
+| `scripts/full-restart.command` | Double-clickable macOS wrapper for `full-restart.sh` |
 | `scripts/check-update.sh` | Detect version changes, explain breaking changes, auto-fix with `--fix` |
 | `scripts/health-check.sh` | Declarative URL/process checks for gateway-adjacent services and workers |
 | `scripts/session-monitor.sh` | Behavioral checks over live session JSONL files; writes incidents + `latest.json` |
@@ -41,6 +43,9 @@ This skill ships executable scripts for automated repair and continuous monitori
 ```bash
 # Run a one-time heal pass now:
 bash scripts/heal.sh
+
+# Run a full recovery for service-not-loaded / LaunchAgent issues:
+bash scripts/full-restart.sh
 
 # Install the always-on watchdog (macOS):
 bash scripts/watchdog-install.sh
@@ -65,12 +70,12 @@ bash scripts/health-check.sh --verbose
 The watchdog follows a 3-tier escalation:
 
 1. **Tier 1** — HTTP ping every 5 min via LaunchAgent
-2. **Tier 2** — Gateway restart + `heal.sh` if restart doesn't recover
+2. **Tier 2** — Gateway recovery chain: `restart` -> `kickstart` -> `bootstrap` -> `install + start`
 3. **Tier 3** — macOS notification alert after 3 failed attempts in 15 min; requires manual intervention
 
 Every heal run appends a JSONL record to `~/.openclaw/logs/heal-incidents.jsonl` so recurring issues become visible over time.
 
-When suggesting scripts to users, always show the correct path relative to wherever this skill is installed (e.g., `~/.openclaw/skills/openclaw-ops/scripts/`).
+When suggesting scripts to users, always show the correct path relative to wherever this skill is installed (e.g., `~/.openclaw/skills/openclaw-ops-plus/scripts/`).
 
 ## Session Monitoring
 
@@ -171,11 +176,17 @@ Use the resulting list wherever agent names are needed throughout the checks bel
 ## 1. Gateway Status
 
 ```bash
-ps aux | grep openclaw-gateway | grep -v grep
+openclaw gateway status
 tail -100 ~/.openclaw/logs/gateway.err.log
 ```
 
 Check: process running, recent errors, version.
+
+If logs or CLI mention `Gateway service not loaded`, `launchctl kickstart failed`, or repeated restart failures, use:
+
+```bash
+bash scripts/full-restart.sh
+```
 
 If you are using `scripts/health-check.sh`, remember that a process target with a minimum uptime threshold will fail for a short period after a restart or upgrade. Treat that as a stability window, not as a script error.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# lib.sh — shared functions for openclaw-ops scripts
+# lib.sh — shared functions for openclaw-ops-plus scripts
 # Source this from other scripts:
 #   LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 #   source "$LIB_DIR/lib.sh"
@@ -198,6 +198,111 @@ try:
 except:
     print(18789)
 " 2>/dev/null || echo 18789
+}
+
+get_openclaw_bin() {
+  if [[ -n "${OPENCLAW_BIN:-}" ]]; then
+    printf '%s\n' "$OPENCLAW_BIN"
+    return
+  fi
+
+  command -v openclaw 2>/dev/null || printf '%s\n' "/opt/homebrew/bin/openclaw"
+}
+
+get_gateway_label() {
+  printf '%s\n' "${OPENCLAW_GATEWAY_LABEL:-ai.openclaw.gateway}"
+}
+
+get_gateway_plist_path() {
+  local label
+  label="$(get_gateway_label)"
+  printf '%s\n' "${OPENCLAW_GATEWAY_PLIST:-$HOME/Library/LaunchAgents/${label}.plist}"
+}
+
+service_loaded() {
+  local label="${1:-$(get_gateway_label)}"
+  launchctl print "gui/$(id -u)/${label}" > /dev/null 2>&1
+}
+
+tail_single_line() {
+  local file="$1"
+  tail -n 5 "$file" 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]\+/ /g; s/[[:space:]]$//'
+}
+
+gateway_http_status() {
+  local port url
+  port="$(get_gateway_port)"
+  url="http://127.0.0.1:${port}/health"
+  curl -sf -o /dev/null -w "%{http_code}" --max-time 5 "$url" 2>/dev/null || echo "000"
+}
+
+gateway_healthy() {
+  local http_status="${1:-$(gateway_http_status)}"
+  [[ "$http_status" == "200" || "$http_status" == "401" ]]
+}
+
+bootstrap_gateway_service() {
+  local recovery_log="$1"
+  local plist_path openclaw_bin
+
+  plist_path="$(get_gateway_plist_path)"
+  openclaw_bin="$(get_openclaw_bin)"
+
+  if [[ ! -f "$plist_path" ]]; then
+    "$openclaw_bin" gateway install >>"$recovery_log" 2>&1 || return 1
+  fi
+
+  launchctl bootstrap "gui/$(id -u)" "$plist_path" >>"$recovery_log" 2>&1 || \
+    launchctl load "$plist_path" >>"$recovery_log" 2>&1 || \
+    service_loaded
+}
+
+kickstart_gateway_service() {
+  local recovery_log="$1"
+  local label
+
+  label="$(get_gateway_label)"
+  launchctl kickstart -k "gui/$(id -u)/${label}" >>"$recovery_log" 2>&1
+}
+
+recover_gateway_service() {
+  local recovery_log="$1"
+  local openclaw_bin label recovery_path
+
+  openclaw_bin="$(get_openclaw_bin)"
+  label="$(get_gateway_label)"
+  recovery_path="restart"
+
+  if "$openclaw_bin" gateway restart >>"$recovery_log" 2>&1; then
+    printf '%s\n' "$recovery_path"
+    return 0
+  fi
+
+  if service_loaded "$label"; then
+    recovery_path="kickstart"
+    if kickstart_gateway_service "$recovery_log"; then
+      printf '%s\n' "$recovery_path"
+      return 0
+    fi
+  else
+    recovery_path="bootstrap"
+    if bootstrap_gateway_service "$recovery_log"; then
+      if kickstart_gateway_service "$recovery_log" || \
+         "$openclaw_bin" gateway start >>"$recovery_log" 2>&1; then
+        printf '%s\n' "$recovery_path"
+        return 0
+      fi
+    fi
+  fi
+
+  recovery_path="install+start"
+  if "$openclaw_bin" gateway install >>"$recovery_log" 2>&1 && \
+     "$openclaw_bin" gateway start >>"$recovery_log" 2>&1; then
+    printf '%s\n' "$recovery_path"
+    return 0
+  fi
+
+  return 1
 }
 
 # ── SHA-256 hash (cross-platform) ──────────────────────────────────────────

@@ -100,21 +100,25 @@ with open(sys.argv[1], 'w') as out:
 # ── Step 1: Gateway process ───────────────────────────────────────────────────
 echo ""
 echo -e "${BLD}[1] Gateway process${RST}"
-if ! ps aux | grep -q "[o]penclaw-gateway"; then
-  log_info "Gateway not running — attempting start"
-  if openclaw gateway start 2>/dev/null; then
-    sleep 3
-    if ps aux | grep -q "[o]penclaw-gateway"; then
-      log_fixed "Gateway started"
+HTTP_STATUS="$(gateway_http_status)"
+if gateway_healthy "$HTTP_STATUS"; then
+  log_info "Gateway reachable (HTTP $HTTP_STATUS)"
+else
+  log_info "Gateway unreachable (HTTP $HTTP_STATUS) — attempting recovery"
+  GATEWAY_RECOVERY_LOG="$(mktemp "/tmp/openclaw-ops-plus-heal.XXXXXX")"
+  if RECOVERY_PATH="$(recover_gateway_service "$GATEWAY_RECOVERY_LOG")"; then
+    sleep 5
+    HTTP_STATUS_AFTER="$(gateway_http_status)"
+    if gateway_healthy "$HTTP_STATUS_AFTER"; then
+      log_fixed "Gateway recovered via $RECOVERY_PATH (HTTP $HTTP_STATUS_AFTER)"
       RESTARTED=true
     else
-      log_broken "Gateway failed to start — check logs: tail -50 ~/.openclaw/logs/gateway.err.log"
+      log_broken "Gateway recovery command succeeded via $RECOVERY_PATH but health is still HTTP $HTTP_STATUS_AFTER"
     fi
   else
-    log_broken "Gateway start command failed"
+    log_broken "Gateway recovery failed — last output: $(tail_single_line "$GATEWAY_RECOVERY_LOG")"
   fi
-else
-  log_info "Gateway running"
+  rm -f "$GATEWAY_RECOVERY_LOG"
 fi
 
 # ── Step 2: Auth mode ─────────────────────────────────────────────────────────
@@ -333,10 +337,20 @@ echo ""
 echo -e "${BLD}[6] Applying changes${RST}"
 if [[ ${#FIXED[@]} -gt 0 ]] && [[ "$RESTARTED" == "false" ]]; then
   log_info "Restarting gateway to apply fixes"
-  openclaw gateway restart 2>/dev/null && \
-    log_fixed "Gateway restarted" || \
-    log_broken "Gateway restart failed — try: openclaw gateway restart"
-  RESTARTED=true
+  APPLY_RECOVERY_LOG="$(mktemp "/tmp/openclaw-ops-plus-apply.XXXXXX")"
+  if APPLY_PATH="$(recover_gateway_service "$APPLY_RECOVERY_LOG")"; then
+    sleep 5
+    APPLY_HTTP_STATUS="$(gateway_http_status)"
+    if gateway_healthy "$APPLY_HTTP_STATUS"; then
+      log_fixed "Gateway restarted via $APPLY_PATH"
+      RESTARTED=true
+    else
+      log_broken "Gateway restart command ran via $APPLY_PATH but health is still HTTP $APPLY_HTTP_STATUS"
+    fi
+  else
+    log_broken "Gateway restart failed — last output: $(tail_single_line "$APPLY_RECOVERY_LOG")"
+  fi
+  rm -f "$APPLY_RECOVERY_LOG"
 elif [[ "$RESTARTED" == "true" ]]; then
   log_info "Gateway already restarted"
 else

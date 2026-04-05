@@ -134,12 +134,9 @@ maybe_run_session_monitor() {
 }
 
 # ── Gateway health check ──────────────────────────────────────────────────────
-GATEWAY_PORT="$(get_gateway_port)"
-GATEWAY_URL="http://127.0.0.1:${GATEWAY_PORT}/health"
+HTTP_STATUS="$(gateway_http_status)"
 
-HTTP_STATUS=$(curl -sf -o /dev/null -w "%{http_code}" --max-time 5 "$GATEWAY_URL" 2>/dev/null || echo "000")
-
-if [[ "$HTTP_STATUS" == "200" ]] || [[ "$HTTP_STATUS" == "401" ]]; then
+if gateway_healthy "$HTTP_STATUS"; then
   # 401 = gateway is up, auth token required (expected in normal operation)
   log "Gateway healthy (HTTP $HTTP_STATUS)"
   clear_restarts
@@ -167,17 +164,24 @@ if [[ "$RESTART_COUNT" -ge "$MAX_RESTART_ATTEMPTS" ]]; then
 fi
 
 # ── Attempt recovery ──────────────────────────────────────────────────────────
-log "Attempting gateway restart (attempt $((RESTART_COUNT + 1)) of $MAX_RESTART_ATTEMPTS)"
+log "Attempting gateway recovery (attempt $((RESTART_COUNT + 1)) of $MAX_RESTART_ATTEMPTS)"
 record_restart
 
-openclaw gateway restart 2>>"$LOG_FILE" &
-RESTART_PID=$!
+RECOVERY_LOG="$(mktemp "/tmp/openclaw-ops-plus-watchdog.XXXXXX")"
+trap 'rm -f "$RECOVERY_LOG"' EXIT
+
+if RECOVERY_PATH="$(recover_gateway_service "$RECOVERY_LOG")"; then
+  log "Recovery command succeeded via $RECOVERY_PATH"
+else
+  log "Recovery command failed; last output: $(tail_single_line "$RECOVERY_LOG")"
+fi
+
 sleep 8
 
 # Verify it came back up
-HTTP_STATUS_AFTER=$(curl -sf -o /dev/null -w "%{http_code}" --max-time 5 "$GATEWAY_URL" 2>/dev/null || echo "000")
+HTTP_STATUS_AFTER="$(gateway_http_status)"
 
-if [[ "$HTTP_STATUS_AFTER" == "200" ]] || [[ "$HTTP_STATUS_AFTER" == "401" ]]; then
+if gateway_healthy "$HTTP_STATUS_AFTER"; then
   log "Gateway recovered (HTTP $HTTP_STATUS_AFTER)"
   # macOS notification on recovery
   if command -v osascript &>/dev/null; then
@@ -196,8 +200,8 @@ else
 fi
 
 # Final check
-HTTP_FINAL=$(curl -sf -o /dev/null -w "%{http_code}" --max-time 5 "$GATEWAY_URL" 2>/dev/null || echo "000")
-if [[ "$HTTP_FINAL" == "200" ]] || [[ "$HTTP_FINAL" == "401" ]]; then
+HTTP_FINAL="$(gateway_http_status)"
+if gateway_healthy "$HTTP_FINAL"; then
   log "Gateway recovered after heal.sh"
   clear_restarts
   maybe_run_session_monitor
